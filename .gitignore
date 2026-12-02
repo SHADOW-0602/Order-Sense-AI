@@ -30,17 +30,10 @@ htmlcov/
 # Jupyter Notebook
 .ipynb_checkpoints/
 
-# Generated synthetic datasets (reproducible via data/generate_data.py)
-data/*.csv
-data/help_center.json
-data/golden_set.json
-
-# Model artifacts
-*.pkl
-*.joblib
-*.pt
-*.pth
-*.onnx
+# Runtime artifacts (regenerable, large, or machine-local)
+logs/
+chroma_store/
+*.log
 
 # IDE / OS / local tooling
 .vscode/
@@ -48,3 +41,7 @@ data/golden_set.json
 .freebuff/
 .DS_Store
 Thumbs.db
+
+# NOTE: generated data (data/*.csv, data/*.json), model artifacts
+# (models/*.joblib, models/*.pt), reports/ and prompts/ are intentionally
+# tracked so the repository is reproducible without regenerating everything.
