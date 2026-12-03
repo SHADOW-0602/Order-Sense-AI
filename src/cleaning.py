@@ -154,7 +154,7 @@ def normalise_weather(values: pd.Series) -> tuple[pd.Series, dict[str, Any]]:
     """Map the ``NA`` sentinel to NaN and lower-case the weather domain."""
     # astype(str) turns NaN into "nan", which is exactly why "nan" is a sentinel.
     key = values.astype(str).str.strip().str.casefold()
-    cleaned = key.replace({token: np.nan for token in WEATHER_SENTINELS})
+    cleaned = key.where(~key.isin(WEATHER_SENTINELS))
     unknown = sorted(set(cleaned.dropna().unique()) - set(WEATHER_DOMAIN))
     if unknown:
         raise AssertionError(f"unexpected weather values: {unknown}")
