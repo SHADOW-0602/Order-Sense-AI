@@ -21,16 +21,26 @@ The generator was re-run in a temporary directory: **all 8 files are byte-identi
 
 ## 2. Cleaning pipeline
 
-Counts are cells (not rows) for the `missing` columns; `numeric` is the sum over `distance_km`, `prep_time_min`, `rider_load`, and `weather` is the `NA` sentinel.
+Counts are cells (not rows) across the four audited columns `distance_km`, `prep_time_min`, `rider_load` and `weather`. The raw row is a baseline; cleaning steps 1-4 follow the brief's order. The task 4 outlier and imputation rows are appended to the same table.
 
 | step | action | rows | missing cells | numeric | weather | dups |
 |---|---|---|---|---|---|---|
-| 1. raw | loaded as-is, no coercion | 12,400 | 1,491 | 1,245 | 246 | 400 |
-| 2. dedupe | dropped 400 exact duplicate rows | 12,000 | 1,440 | 1,200 | 240 | 0 |
-| 3. parse/normalise | 2 date formats, INR text, city aliases, weather sentinel | 12,000 | 1,440 | 1,200 | 240 | 0 |
-| 4. drop impossible | items == 0 and distance_km < 0 | 11,960 | 1,437 | 1,198 | 239 | 0 |
+| Raw (baseline) | loaded with keep_default_na=False, na_values=[''] | 12,400 | 1,245 | 1,245 | 0 | 400 |
+| Cleaning step 1 | remove exact duplicate rows, keep first | 12,000 | 1,200 | 1,200 | 0 | 0 |
+| Cleaning step 2 | strip whitespace; title-case city; Bangalore -> Bengaluru; weather NA -> missing | 12,000 | 1,440 | 1,200 | 240 | 0 |
+| Cleaning step 3 | parse order_ts with two explicit formats; parse order_value_inr text to float | 12,000 | 1,440 | 1,200 | 240 | 0 |
+| Cleaning step 4 | drop items == 0 and distance_km < 0 | 11,960 | 1,437 | 1,198 | 239 | 0 |
+| Outliers (task 4, train split) | 1.5 x IQR fences on `order_value_inr`; 124 train rows flagged, none dropped | 9,568 | 1,148 | 955 | 193 | 0 |
+| Imputation (task 4, train) | median for numeric columns, mode for weather, fitted on train; 1,148 cells imputed | 9,568 | 0 | 0 | 0 | 0 |
+| Imputation (task 4, test) | train medians/mode applied; observed test values unchanged; 289 cells imputed | 2,392 | 0 | 0 | 0 | 0 |
 
-Mapping onto the brief's sequence: the numeric-only count runs **1,245 -> 1,200** after the 400 duplicates are dropped. Adding the 240 duplicated `NA` weather tokens gives **1,440**, and dropping the 40 impossible rows - which happen to carry 3 missing cells - gives **1,437**. The table's `missing cells` column already includes weather at the raw step (1,491, not 1,245) because pandas' default `na_values` converts the `NA` token to NaN while reading, so there is no separate conversion step in this implementation.
+Missing-cell trace: **1,245** raw -> **1,200** after cleaning step 1 -> **1,440** after cleaning step 2 (the 240 `NA` weather tokens become true missing values) -> **1,440** after cleaning step 3 -> **1,437** after cleaning step 4. `load_raw` uses `pd.read_csv(..., keep_default_na=False, na_values=[''])`, so the `NA` text survives loading and the rise at cleaning step 2 is visible in the table.
+
+### Assertion gate after cleaning
+
+`src.cleaning.assert_invariants` runs plain `assert` statements and stops the pipeline on any failure. The cleaned row count is **11,960**.
+
+Checks that pass: no duplicate rows; city is exactly Bengaluru, Mumbai, Delhi, Hyderabad and Pune; `items >= 1`; `distance_km > 0` wherever present; every `order_ts` is parsed and inside 2026-01-01 00:00 to 2026-04-30 23:59 inclusive; `order_value_inr` is numeric and positive.
 
 ### Per-column missingness after cleaning
 
@@ -53,129 +63,224 @@ Cancellation rate on the 12,000 deduplicated orders is **0.0653** (784 cancellat
 | Two date formats | 2,400 DMY rows | `%Y-%m-%d %H:%M` then `%d/%m/%Y %H:%M` coercion | per-format parse, then combine |
 | Value stored as text | 1,200 | `INR` prefix / comma separator | strip prefix and commas, cast to float |
 | City variants | 1,000 | strip + casefold + alias map | mapped to 5 canonical cities |
-| Weather sentinel `NA` | 240 | `NA` string read as NaN | normalised to NaN; imputed later (train mode) |
+| Weather sentinel `NA` | 240 | `weather == "NA"` text after loading | mapped to NaN in cleaning step 2; imputed later (train mode) |
 | Impossible basket size | 25 | `items == 0` | row dropped (no line items) |
 | Impossible distance | 15 | `distance_km < 0` | row dropped |
 | Missing numeric inputs | 1,198 | `isna()` after cleaning | median imputation fitted on train only (Part B input) |
-| Tail outliers | 523 rows flagged | 1.5 x IQR fences on 5 columns | flagged only - no rows dropped |
+| Tail outliers | 124 train / 30 test rows flagged | 1.5 x IQR fences on order_value_inr (train only) | `is_value_outlier` added; rows retained, not capped |
 
-IQR fence detail (report-only; a delivery can legitimately be long):
+Outlier flag detail (task 4; rows are retained):
 
-| column | Q1 | Q3 | lower fence | upper fence | rows outside |
-|---|---|---|---|---|---|
-| `distance_km` | 2.13 | 5.55 | -3.00 | 10.68 | 262 |
-| `prep_time_min` | 14.00 | 22.30 | 1.55 | 34.75 | 39 |
-| `rider_load` | 1.00 | 3.00 | -2.00 | 6.00 | 42 |
-| `delivery_time_min` | 43.80 | 62.30 | 16.05 | 90.05 | 197 |
-| `order_value_inr` | 404.00 | 1063.00 | -584.50 | 2051.50 | 126 |
+| column | Q1 | Q3 | lower fence | upper fence | train flagged | test flagged |
+|---|---|---|---|---|---|---|
+| `order_value_inr` | 404.00 | 1066.00 | -589.00 | 2059.00 | 124 | 30 |
 
 ## 4. Train/test split
 
-| split | rows | cancellations | cancel rate | missing cells |
+| split | rows | cancellations | cancel rate | missing cells | value outliers |
+|---|---|---|---|---|---|
+| train | 9,568 | 626 | 0.0654 | 1,148 | 124 |
+| test | 2,392 | 157 | 0.0656 | 289 | 30 |
+
+`train_test_split(..., test_size=0.2, random_state=42, stratify=frame['cancelled'])` on the cleaned frame. The sizes (9,568 / 2,392) and the disjoint `order_id` sets are asserted in `split_orders`; the cancellation rate is preserved in both splits. The split happens before any exploratory statistic, outlier fence, imputation value or feature engineering. `data/train.csv` and `data/test.csv` are saved **after** `flag_outliers` adds `is_value_outlier`, and they keep their missing values.
+
+`flag_outliers(train, test)` learns Q1/Q3 fences on the training `order_value_inr` only and applies them unchanged to both splits. It flags 124 train and 30 test rows, keeps every row, and never caps or imputes the value. Imputation is then fitted on train only: medians 3.56 km distance, 18.2 min prep, 2.00 rider load, and weather mode `clear`. Imputed cells per split: 1,148 train / 289 test, each carrying a `*_was_missing` flag. `data/train_imputed.csv` and `data/test_imputed.csv` are the unmerged imputed tables; task 5 performs the reference joins. The test split is used only for row/missing/flag counts; no median, mode, outlier fence, skewness or hypothesis statistic is computed from it.
+
+## 5. Task 5 - reference joins and groupby tables
+
+The imputed training frame saved as `data/train_imputed.csv` (9,568 rows) is left-joined to `data/restaurants.csv` on `restaurant_id` and to `data/customers.csv` on `customer_id`. The first merge uses `indicator="_merge_restaurant"` and the second `indicator="_merge_customer"`; `customers.city` is dropped before the second merge so no renamed duplicate city column is created. Both indicators are asserted to be `both` for every row - no `left_only` rows - then dropped. The joins add restaurant and customer attributes without changing the row count.
+
+### Mean ETA, order count and cancellation rate by city and weather
+
+| city | weather | orders | mean ETA | cancel rate |
 |---|---|---|---|---|
-| train | 9,568 | 632 | 0.0661 | 1,137 |
-| test | 2,392 | 151 | 0.0631 | 300 |
+| Bengaluru | clear | 1,332 | 51.68 | 0.0593 |
+| Bengaluru | heavy_rain | 140 | 65.62 | 0.1643 |
+| Bengaluru | rain | 420 | 57.99 | 0.0524 |
+| Delhi | clear | 1,304 | 51.39 | 0.0521 |
+| Delhi | heavy_rain | 149 | 64.71 | 0.1342 |
+| Delhi | rain | 409 | 57.21 | 0.0465 |
+| Hyderabad | clear | 1,249 | 51.42 | 0.0568 |
+| Hyderabad | heavy_rain | 119 | 65.84 | 0.1176 |
+| Hyderabad | rain | 365 | 56.65 | 0.0630 |
+| Mumbai | clear | 1,502 | 51.50 | 0.0732 |
+| Mumbai | heavy_rain | 186 | 64.61 | 0.1344 |
+| Mumbai | rain | 431 | 58.15 | 0.0742 |
+| Pune | clear | 1,372 | 51.62 | 0.0510 |
+| Pune | heavy_rain | 162 | 67.69 | 0.1605 |
+| Pune | rain | 428 | 57.22 | 0.0561 |
 
-`train_test_split(..., test_size=0.2, random_state=42)` on the cleaned frame, not stratified. The sizes (9,568 / 2,392) and the disjoint `order_id` sets are asserted in `split_orders`. This one split is reused unchanged by Parts B-E; the test set is never used for model selection, only for the single `FINAL` row of `experiments/experiment_log.csv`.
+### Per-city percentage of orders with delivery_time_min above 60
 
-Imputation (train-only): medians 3.57 km distance, 18.3 min prep, 2.00 rider load; weather mode `clear`. Imputed cells per split: 1,137 train / 300 test, each carrying a `*_was_missing` flag so Part B can report residuals on imputed rows separately.
+| city | orders | % above 60 |
+|---|---|---|
+| Bengaluru | 1,892 | 30.2854% |
+| Delhi | 1,862 | 30.7197% |
+| Hyderabad | 1,733 | 29.1979% |
+| Mumbai | 2,119 | 30.1085% |
+| Pune | 1,962 | 30.0204% |
 
-## 5. Pandas vs NumPy cross-check
+## 6. Task 6 - NumPy Boolean-mask exercise
+
+The same merged imputed training frame is converted to NumPy arrays for `delivery_time_min`, `city` and `weather`. City and weather are compared against ordered category arrays with Boolean masks; counts and sums use `axis=0` reductions. No Python loop iterates over rows.
+
+| city | pandas % above 60 | NumPy % above 60 | abs diff |
+|---|---|---|---|
+| Bengaluru | 30.285412 | 30.285412 | 0.00e+00 |
+| Delhi | 30.719656 | 30.719656 | 3.55e-15 |
+| Hyderabad | 29.197923 | 29.197923 | 3.55e-15 |
+| Mumbai | 30.108542 | 30.108542 | 0.00e+00 |
+| Pune | 30.020387 | 30.020387 | 0.00e+00 |
+
+| city | clear mean ETA | rain mean ETA | heavy_rain mean ETA |
+|---|---|---|---|
+| Bengaluru | 51.683033 | 57.987857 | 65.616429 |
+| Delhi | 51.387730 | 57.213203 | 64.714094 |
+| Hyderabad | 51.418014 | 56.650411 | 65.838655 |
+| Mumbai | 51.495473 | 58.149884 | 64.611290 |
+| Pune | 51.621429 | 57.215187 | 67.693827 |
+
+Both comparisons pass `np.allclose(..., atol=1e-6, rtol=0)`: maximum above-60 difference **3.55e-15** and maximum city/weather mean difference **1.07e-13**. The pandas tables in task 5 are therefore reproduced by the NumPy implementation.
+
+### Basic pandas vs NumPy statistics
 
 | column | pandas mean | numpy mean | pandas std | numpy std | pandas median | numpy median | max abs diff |
 |---|---|---|---|---|---|---|---|
-| `delivery_time_min` | 53.947304 | 53.947304 | 14.520941 | 14.520941 | 52.100000 | 52.100000 | 0.00e+00 |
-| `distance_km` | 4.170333 | 4.170333 | 2.759130 | 2.759130 | 3.570000 | 3.570000 | 0.00e+00 |
-| `order_value_inr` | 1020.758779 | 1020.758779 | 2742.477978 | 2742.477978 | 710.500000 | 710.500000 | 0.00e+00 |
+| `delivery_time_min` | 53.916607 | 53.916607 | 14.557477 | 14.557477 | 52.100000 | 52.100000 | 0.00e+00 |
+| `distance_km` | 4.151345 | 4.151345 | 2.711550 | 2.711550 | 3.560000 | 3.560000 | 0.00e+00 |
+| `order_value_inr` | 1017.106396 | 1017.106396 | 2708.494672 | 2708.494672 | 712.000000 | 712.000000 | 0.00e+00 |
 
-Means and medians agree to floating-point noise because both paths reduce the same IEEE-754 doubles. The only trap is standard deviation: `Series.std()` uses `ddof=1` while `numpy.std()` defaults to `ddof=0`, so the NumPy call above passes `ddof=1` explicitly. Everything stays well inside 1e-9.
+Means and medians agree to floating-point noise because both paths reduce the same IEEE-754 doubles. `Series.std()` uses `ddof=1`, so the NumPy call passes `ddof=1` explicitly. Everything stays well inside 1e-9.
 
-## 6. Exploratory analysis (train split)
+## 7. Exploratory analysis (train split)
 
-ETA: mean 53.9 min, median 52.1 min, skew 0.76, excess kurtosis 1.01. Quantiles p5=33.5, p25=43.8, p50=52.1, p75=62.3, p95=80.6.
+ETA: mean 53.9 min, median 52.1 min, skew 0.72, excess kurtosis 0.78. Quantiles p5=33.2, p25=43.7, p50=52.1, p75=62.5, p95=80.6.
+
+### Skewness before and after log transform
+
+| column | raw skew | log1p skew |
+|---|---|---|
+| `delivery_time_min` | 0.7173 | -0.0730 |
+| `order_value_inr` | 10.5778 | 0.6741 |
+
+### Three features most correlated with delivery_time_min
+
+| rank | feature | Pearson r |
+|---|---|---|
+| 1 | `distance_km` | 0.7820 |
+| 2 | `prep_time_min` | 0.3703 |
+| 3 | `avg_prep_min` | 0.3310 |
+
+### Data-quality audit (four dimensions)
+
+| dimension | concrete defect found | affected rows | cleaning step |
+|---|---|---|---|
+| accuracy | 25 rows with `items == 0` and 15 with `distance_km < 0` | 40 | Cleaning step 4 |
+| completeness | 1,165 rows with missing numeric inputs (1,200 missing cells) and 240 weather `NA` text cells | 1,382 | Cleaning step 2 (text `NA` to missing); task 4 imputation |
+| consistency | 2,400 day-first dates, 1,200 `INR ...` text values and 1,000 city case/space/alias variants | 4,096 | Cleaning steps 2-3 |
+| timeliness | None found - every timestamp is inside 2026-01-01 00:00 to 2026-04-30 23:59 and none is in the future | 0 | None needed |
+
+Affected-row counts are unique rows among the 12,000 deduplicated orders, so overlapping defects are counted once per dimension.
 
 | city | orders | share | cancel rate | mean ETA | median ETA |
 |---|---|---|---|---|---|
-| Bengaluru | 1,914 | 20.00% | 0.0653 | 54.0 | 52.4 |
-| Delhi | 1,801 | 18.82% | 0.0594 | 53.9 | 52.2 |
-| Hyderabad | 1,743 | 18.22% | 0.0620 | 53.5 | 51.5 |
-| Mumbai | 2,127 | 22.23% | 0.0752 | 54.0 | 51.9 |
-| Pune | 1,983 | 20.73% | 0.0666 | 54.3 | 52.7 |
+| Bengaluru | 1,892 | 19.77% | 0.0655 | 54.1 | 52.4 |
+| Delhi | 1,862 | 19.46% | 0.0575 | 53.7 | 52.0 |
+| Hyderabad | 1,733 | 18.11% | 0.0623 | 53.5 | 51.5 |
+| Mumbai | 2,119 | 22.15% | 0.0788 | 54.0 | 51.9 |
+| Pune | 1,962 | 20.51% | 0.0612 | 54.2 | 52.5 |
 
 | weather | orders | share | cancel rate | mean ETA |
 |---|---|---|---|---|
-| clear | 6,610 | 69.08% | 0.0596 | 51.6 |
-| rain | 2,013 | 21.04% | 0.0556 | 57.2 |
-| heavy_rain | 763 | 7.97% | 0.1533 | 66.1 |
-| missing | 182 | 1.90% | 0.0495 | 53.9 |
+| clear | 6,566 | 68.62% | 0.0592 | 51.4 |
+| rain | 2,053 | 21.46% | 0.0585 | 57.5 |
+| heavy_rain | 756 | 7.90% | 0.1429 | 65.7 |
+| missing | 193 | 2.02% | 0.0466 | 54.0 |
 
 | payment mode | orders | share | cancelled | cancel rate | mean ETA |
 |---|---|---|---|---|---|
-| card | 1,930 | 20.17% | 87 | 0.0451 | 53.8 |
-| cod | 1,836 | 19.19% | 255 | 0.1389 | 53.8 |
-| upi | 4,880 | 51.00% | 250 | 0.0512 | 54.0 |
-| wallet | 922 | 9.64% | 40 | 0.0434 | 54.4 |
+| card | 1,937 | 20.24% | 96 | 0.0496 | 53.8 |
+| cod | 1,821 | 19.03% | 247 | 0.1356 | 53.7 |
+| upi | 4,898 | 51.19% | 245 | 0.0500 | 54.0 |
+| wallet | 912 | 9.53% | 38 | 0.0417 | 54.3 |
 
 | promo used | orders | cancel rate | mean ETA |
 |---|---|---|---|
-| no | 6,718 | 0.0765 | 54.1 |
-| yes | 2,850 | 0.0414 | 53.6 |
+| no | 6,725 | 0.0748 | 54.0 |
+| yes | 2,843 | 0.0433 | 53.7 |
 
 ### Anomaly rule check
 
 The generator plants 120 anomalous orders (25-40 items, INR 14,000-40,000). A simple rule `items >= 25 or order_value_inr >= 14,000` flags 120 orders, hits 120 of 120 planted ids (precision 1.000, recall 1.000). Part C uses unsupervised detectors instead; this rule only validates that the signal survives cleaning.
 
-`refund_issued` correlates with `cancelled` at r = 0.924. It is a post-outcome column and is excluded from every feature matrix.
+`refund_issued` correlates with `cancelled` at r = 0.924 on the training split. It is a post-outcome column and is excluded from every feature matrix.
 
-## 7. Hypothesis tests (alpha = 0.05)
+## 8. Hypothesis tests (alpha = 0.05)
 
-### Test 1 - is `delivery_time_min` normally distributed?
+All hypothesis tests use the imputed training set (`data/train_imputed.csv`, n = 9,568). Test 1 uses seeded 500-row samples from it, while Tests 2-4 use the full training set. The significance level is **alpha = 0.05** for every test, and each test ends with a one-sentence business decision.
 
-- H0: the ETA distribution is normal. H1: it is not.
-- Shapiro-Wilk on a seeded 5,000-row sample: W = 0.9695, p = 2.61e-31, skew = 0.76, excess kurtosis = 1.01.
-- Decision: **reject H0**. ETA is right-skewed and not consistent with normality, so the group comparisons below use rank-based tests (Mann-Whitney, Kruskal-Wallis) and report ANOVA only as a reference.
+### Test 1 - clear versus rain delivery time (Shapiro-Wilk + group comparison)
 
-### Test 2 - does wet weather delay delivery?
+- Shapiro-Wilk H0: within each weather group, `delivery_time_min` is normally distributed; H1: it is not normally distributed in at least one group.
+- Comparison H0: the `delivery_time_min` distribution is the same for clear and rain orders.
+- Comparison H1: the `delivery_time_min` distribution differs between clear and rain orders.
+- Shapiro-Wilk on a seeded (seed 42) random sample of 500 rows per group: clear n = 500, W = 0.9619, p = 4.31e-10; rain n = 500, W = 0.9763, p = 3.07e-07; significance level alpha = 0.05.
+- Normality decision: **reject H0 for both groups** (both p < 0.05); ETA is right-skewed enough that the t-test/ANOVA normality assumption is not met, so the comparison uses Mann-Whitney U and Test 2 uses Kruskal-Wallis.
+- Mann-Whitney U test: U = 158,648, p = 1.73e-13; significance level alpha = 0.05.
+- The same 500-row samples are compared: clear n = 500, mean 50.99 min, median 49.5; rain n = 500, mean 57.29 min, median 55.2; mean difference (rain - clear) = 6.30 min. They were drawn without replacement from the 6,759 clear and 2,053 rain training rows.
+- Rank-biserial effect size r = 0.269.
+- Decision: **reject H0**; rain orders are slower by 6.3 minutes on average (median difference 5.7 min), so weather should be a core ETA feature and rain staffing should be planned up.
+- Justification: Mann-Whitney U test is used because the Shapiro-Wilk checks rejected normality for at least one 500-row sample; the t-test is used only when both samples look normal, otherwise Mann-Whitney U.
+- Type I error for Test 1: concluding that clear and rain delivery times differ when they are actually the same (a false positive at alpha = 0.05); for the Shapiro-Wilk step, this means calling a truly normal ETA non-normal.
+- Type II error for Test 1: failing to detect a real clear-vs-rain difference (a false negative), for example because the 500-row samples lack power; for the Shapiro-Wilk step, this means missing non-normality and wrongly using a t-test.
 
-- H0: ETA is the same for clear and rain/heavy-rain orders. H1: the distributions differ.
-- Mann-Whitney U = 12186984, p = 1.69e-139, rank-biserial r = 0.328 over 2,776 wet vs 6,610 clear orders.
-- Median ETA 57.7 vs 49.7 min; bootstrap 95% CI for the median difference = [7.3, 8.8] min.
-- Read: **reject H0**; wet weather adds a practically meaningful delay, consistent with the generator's 6/14-minute rain/heavy-rain terms.
+### Test 2 - delivery time across the five cities
 
-### Test 3 - does ETA differ across cities?
+- H0: all five cities have the same `delivery_time_min` distribution.
+- H1: at least one city has a different `delivery_time_min` distribution.
+- Kruskal-Wallis H test: H = 2.9936, p = 0.5589; epsilon-squared = 0.0000; significance level alpha = 0.05.
+- City means: Bengaluru 54.1, Delhi 53.7, Hyderabad 53.5, Mumbai 54.0, Pune 54.2.
+- Decision: **fail to reject H0**; no city shows a statistically detectable ETA difference, so city is a low-cost control rather than a delay driver; a significant result would have meant at least one city needed an operational review.
+- Business meaning: a significant result would justify city-specific ETA promises or staffing; a non-significant result means the observed city spread is too small or noisy to justify different service levels.
+- Test choice: Kruskal-Wallis H test is used because the Shapiro-Wilk checks in Test 1 rejected normality; one-way ANOVA would have been used only if both samples looked normal.
 
-- H0: all five city ETA distributions are equal. H1: at least one differs.
-- Kruskal-Wallis H = 3.42, p = 0.4896, epsilon-squared = -0.0001. One-way ANOVA reference: F = 0.79, p = 0.5315, eta-squared = 0.0003.
-- City means: Bengaluru 54.0, Delhi 53.9, Hyderabad 53.5, Mumbai 54.0, Pune 54.3.
-- Read: **fail to reject H0**. The observed spread in city means is within sampling noise, so city shows no detectable ETA effect on its own. It stays in the feature list as a cheap control - and in Part B's residual breakdown, which checks for city-specific bias - not because it predicts delay.
+### Test 3 - is cancellation independent of payment mode?
 
-### Test 4 - is cancellation associated with payment mode?
-
-- H0: cancellation is independent of payment mode. H1: they are associated.
-- Chi-square = 196.71, dof = 3, p = 2.16e-42, Cramer's V = 0.1434, n = 9,568, smallest expected count = 60.9.
-- Read: **reject H0**. COD carries the highest cancellation rate because cash orders cannot be pre-paid, matching the generator's `+1.3 * cod` logit term.
+- H0: `cancelled` is independent of `payment_mode`.
+- H1: `cancelled` and `payment_mode` are associated.
+- Chi-square test of independence: chi-square = 182.22, dof = 3, p = 2.92e-39, Cramer's V = 0.1380, n = 9,568, smallest expected count = 59.7; significance level alpha = 0.05.
+- Decision: **reject H0**; cancellation risk differs by payment mode, with COD carrying the highest rate, so payment mode is a useful risk feature for prioritisation.
 
 Observed counts (rows = payment mode, columns = kept / cancelled):
 
 | payment mode | kept | cancelled | cancel rate |
 |---|---|---|---|
-| card | 1,843 | 87 | 0.0451 |
-| cod | 1,581 | 255 | 0.1389 |
-| upi | 4,630 | 250 | 0.0512 |
-| wallet | 882 | 40 | 0.0434 |
+| card | 1,841 | 96 | 0.0496 |
+| cod | 1,574 | 247 | 0.1356 |
+| upi | 4,653 | 245 | 0.0500 |
+| wallet | 874 | 38 | 0.0417 |
 
 Expected counts under independence:
 
 | payment mode | kept | cancelled |
 |---|---|---|
-| card | 1802.5 | 127.5 |
-| cod | 1714.7 | 121.3 |
-| upi | 4557.7 | 322.3 |
-| wallet | 861.1 | 60.9 |
+| card | 1810.3 | 126.7 |
+| cod | 1701.9 | 119.1 |
+| upi | 4577.5 | 320.5 |
+| wallet | 852.3 | 59.7 |
 
-The 95% CI above is a percentile bootstrap interval: resample the two groups 2,000 times and take the 2.5th/97.5th percentiles of the median difference. It describes the resampling procedure's coverage; it is not a 95% probability that the true difference lies inside this particular interval. With 9,568 train rows and 632 cancellations, the test has high power for the observed association (Cramer's V 0.143). The Type I risk is the 5% false-positive rate, paid four times here because no multiplicity correction is applied - these are descriptive screens, not confirmatory tests. The Type II risk is a *small* payment effect hiding in a thin cell: wallet has 922 train orders and 40 cancellations, so a 1-point rate difference is about 9 orders. That is why Part B's cost sweep, not this p-value, sets the operating threshold.
+A significant chi-square shows association, not causation: payment choice and cancellation could both be driven by unobserved factors such as customer intent, basket value or delivery slot, so this result does not mean changing payment mode would cause cancellation to fall.
 
-## 8. Data dictionary (cleaned + merged table)
+### Test 4 - 95% confidence interval and z-test for the mean delivery_time_min
+
+- H0: the population mean `delivery_time_min` is 60 minutes (the service target).
+- H1: the population mean `delivery_time_min` is not 60 minutes.
+- Two-sided z-test: z = (x-bar - 60) / (s / sqrt(n)) = -40.88, p < 1e-300; significance level alpha = 0.05.
+- Formula: x-bar +/- 1.96 * s / sqrt(n). With n = 9,568, x-bar = 53.92 min, sample standard deviation s = 14.56 min, SE = 0.1488 min, margin = 0.2917 min, the interval is **[53.62, 54.21] min**.
+- Interpretation: if we repeated this sampling process many times, about 95% of the intervals constructed this way would contain the true population mean delivery time; 95% describes the procedure's long-run coverage, not the probability that this particular fixed interval contains the true mean.
+- Decision: **reject H0**; the whole interval lies below the 60-minute service target (upper bound 54.21 min), so the average ETA supports a 60-minute promise, while the remaining headroom should be reserved for tail delays.
+
+## 9. Data dictionary (merged imputed training table)
 
 | column | dtype | meaning | missing | role |
 |---|---|---|---|---|
@@ -186,15 +291,16 @@ The 95% CI above is a percentile bootstrap interval: resample the two groups 2,0
 | `city` | object | canonical city (5 values) | 0 | categorical feature |
 | `items` | int64 | basket line count | 0 | numeric feature |
 | `order_value_inr` | float64 | basket value in INR, parsed from text | 0 | numeric feature |
-| `distance_km` | float64 | delivery distance in km | 381 | numeric feature (+ missing flag) |
-| `prep_time_min` | float64 | restaurant prep estimate known at quote time | 277 | numeric feature |
-| `rider_load` | float64 | live dispatch load known at quote time | 297 | numeric feature |
-| `weather` | object | clear / rain / heavy_rain | 182 | categorical feature |
+| `distance_km` | float64 | delivery distance in km | 0 | numeric feature (+ missing flag) |
+| `prep_time_min` | float64 | restaurant prep estimate known at quote time | 0 | numeric feature |
+| `rider_load` | float64 | live dispatch load known at quote time | 0 | numeric feature |
+| `weather` | object | clear / rain / heavy_rain | 0 | categorical feature |
 | `payment_mode` | object | upi / card / cod / wallet | 0 | categorical feature |
 | `promo_used` | int64 | promo applied (0/1) | 0 | binary feature |
 | `delivery_time_min` | float64 | realised delivery time in minutes | 0 | ETA target |
 | `cancelled` | int64 | order cancelled (0/1) | 0 | cancellation target |
 | `refund_issued` | int64 | post-outcome refund flag (r = 0.92 with cancelled) | 0 | LEAK - audit only |
+| `is_value_outlier` | int64 | order_value_inr outside training-set 1.5 x IQR fences | 0 | binary audit/feature flag |
 | `cuisine` | object | restaurant cuisine | 0 | categorical feature |
 | `rating` | float64 | restaurant rating | 0 | numeric feature |
 | `avg_prep_min` | float64 | restaurant average prep time | 0 | numeric feature |
@@ -204,7 +310,7 @@ The 95% CI above is a percentile bootstrap interval: resample the two groups 2,0
 | `promo_share` | float64 | customer promo usage share | 0 | numeric feature |
 | `late_night_share` | float64 | customer late-night order share | 0 | numeric feature |
 
-## 9. Leakage register (preview for Parts B-E)
+## 10. Leakage register (preview for Parts B-E)
 
 | column | why it leaks | decision |
 |---|---|---|
@@ -216,11 +322,11 @@ The 95% CI above is a percentile bootstrap interval: resample the two groups 2,0
 
 `prep_time_min` is the restaurant's prep estimate at quote time and `rider_load` is the live dispatch load at quote time. Both exist before the order completes, so they are legitimate inputs; the same list is reused verbatim in the Part E serving pipeline so training/serving skew cannot creep in.
 
-## 10. Part A decisions and limitations
+## 11. Part A decisions and limitations
 
-1. **No outlier rows dropped.** 523 rows sit outside 1.5x IQR fences; long deliveries are the phenomenon being modelled, so fences are reported and left in place.
-2. **Median imputation, fitted on train only.** Test-time values cannot influence the medians, and `*_was_missing` flags preserve the distinction for Part B's imputed-row residual analysis.
-3. **One split, seed 42, not stratified.** Fixed by the brief (9,568 / 2,392); stratification would change those sizes. The test set is untouched until the single `FINAL` experiment-log row.
+1. **No outlier rows dropped.** 124 train and 30 test rows are flagged by the training-only `order_value_inr` IQR fences. They remain in the data and are never capped.
+2. **Median imputation, fitted on train only.** Test-time values cannot influence the medians, and `*_was_missing` flags preserve the distinction for Part B's imputed-row residual analysis. `data/train.csv` and `data/test.csv` remain un-imputed; only the `*_imputed.csv` files are complete.
+3. **One stratified split, seed 42.** Sizes are 9,568 / 2,392 and the cancellation rate is preserved. The split is created before outlier fences, imputation, EDA statistics or feature engineering; the test set is untouched until the single `FINAL` experiment-log row.
 4. **`refund_issued` kept in the table, banned from features.** Removing it would hide the leak from the audit; the leakage register above is the control.
 5. **Reference data kept as committed.** The regeneration check above records whether a re-run under pandas 2.2.2 is byte-identical; any mismatch is a library version difference, not a data defect, because every brief figure reproduces.
 6. **Not done in Part A:** feature engineering (`src/features.py`), models, thresholds, retrieval and serving all belong to Parts B-E.

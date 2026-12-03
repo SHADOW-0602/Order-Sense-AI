@@ -18,7 +18,9 @@ assistant, built on a deliberately dirty synthetic food-delivery dataset.
 The reference facts reproduce exactly: **12,400** raw orders, **400** exact duplicates,
 **12,000** unique orders, cancellation rate **0.0653** (784 / 12,000), **25** zero-item and
 **15** negative-distance rows dropped, **11,960** cleaned rows with **1,437** missing
-cells, split **9,568 / 2,392** (seed 42).
+cells, split **9,568 / 2,392** (80/20, stratified on `cancelled`, seed 42). Task 4
+flags **124** train / **30** test value outliers with training-only IQR fences and imputes
+missing cells with train medians / the train weather mode.
 
 Re-running `python data/generate_data.py` reproduces all eight files byte-for-byte (SHA-256 verified in `reports/partA_data_audit.md`).
 
@@ -60,4 +62,6 @@ chroma_store/    vector index (gitignored)
   `experiments/experiment_log.csv`.
 - `refund_issued` is a post-outcome leak: audited, never a feature.
 - `prep_time_min` and `rider_load` are quote-time known and stay in the feature list.
+- The Part A split is 80/20, stratified on `cancelled`, seed 42; every learned
+  statistic (outlier fences, imputation values, EDA summaries) uses train only.
 - The ETA validation split is 80/20 with seed 42, separate from the train/test split.

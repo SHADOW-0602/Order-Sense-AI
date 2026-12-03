@@ -6,7 +6,9 @@ pair that every later part reuses verbatim.
 
 Design notes
 ------------
-* Every function is pure: inputs are never mutated and nothing runs at import.
+* Functions never mutate their inputs and nothing runs at import. The only
+  deliberate side effect is :func:`impute_train_test`, which writes the two
+  ``*_imputed.csv`` artefacts the brief asks for.
 * The reference counts quoted in the brief are module constants and are
   asserted, so a change in the data (or in pandas' parser defaults) fails
   loudly instead of silently shifting Part B-E results.
@@ -34,12 +36,14 @@ CUSTOMERS_PATH = DATA_DIR / "customers.csv"
 RAW_ROWS = 12_400
 RAW_DUPLICATES = 400
 RAW_MISSING_NUMERIC = 1_245
-RAW_MISSING_WEATHER = 246
-RAW_MISSING_TOTAL = RAW_MISSING_NUMERIC + RAW_MISSING_WEATHER
+RAW_WEATHER_NA_TOKENS = 246
+RAW_MISSING_TOTAL = RAW_MISSING_NUMERIC
 
 DEDUP_ROWS = 12_000
-DEDUP_MISSING_TOTAL = 1_440
+DEDUP_MISSING_TOTAL = 1_200
 DEDUPE_CANCEL_RATE = 0.0653
+
+STANDARDISED_MISSING_TOTAL = 1_440
 
 CLEAN_ROWS = 11_960
 CLEAN_MISSING_TOTAL = 1_437
@@ -51,6 +55,7 @@ TEST_ROWS = 2_392
 
 # --- schema --------------------------------------------------------------
 NUMERIC_COLS = ("distance_km", "prep_time_min", "rider_load")
+MISSING_COLUMNS = (*NUMERIC_COLS, "weather")
 CANONICAL_CITIES = ("Bengaluru", "Delhi", "Hyderabad", "Mumbai", "Pune")
 CITY_ALIASES = {
     "bengaluru": "Bengaluru",
@@ -71,6 +76,10 @@ ID_COLUMNS = ("order_id", "customer_id", "restaurant_id")
 #: Columns that leak the outcome and must not be used as model inputs.
 LEAKY_COLUMNS = ("refund_issued", TARGET_ETA, TARGET_CANCEL)
 
+ORDER_TS_START = pd.Timestamp("2026-01-01 00:00")
+ORDER_TS_END = pd.Timestamp("2026-04-30 23:59")
+OUTLIER_COLUMN = "is_value_outlier"
+
 
 def file_sha256(path: str | Path) -> str:
     """Return the SHA-256 hex digest of ``path``."""
@@ -84,10 +93,12 @@ def file_sha256(path: str | Path) -> str:
 def load_raw(path: str | Path = ORDERS_PATH) -> pd.DataFrame:
     """Load the deliberately dirty raw orders table.
 
-    ``order_value_inr`` mixes plain numbers and ``"INR 1,240"`` strings, so it
-    must be read as ``object`` rather than being coerced by the parser.
+    ``keep_default_na=False`` is essential: it leaves the weather ``"NA"``
+    sentinel as text so cleaning step 2 can turn it into a true missing value
+    and show the missing count rise. ``na_values=[""]`` still treats genuinely
+    empty cells as missing.
     """
-    frame = pd.read_csv(path, dtype={"order_value_inr": object})
+    frame = pd.read_csv(path, keep_default_na=False, na_values=[""])
     if len(frame) != RAW_ROWS:
         raise AssertionError(f"expected {RAW_ROWS} raw rows, found {len(frame)}")
     return frame
@@ -169,10 +180,12 @@ def normalise_weather(values: pd.Series) -> tuple[pd.Series, dict[str, Any]]:
 
 
 def clean_orders(df_raw: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """Run the full Part A cleaning pipeline and return ``(clean_df, report)``.
+    """Run the four Part A cleaning steps and return ``(clean_df, report)``.
 
-    The four recorded steps are the ones the brief asks to evidence:
-    raw -> drop exact duplicates -> parse/normalise -> drop impossible rows.
+    The order is fixed by the brief: remove exact duplicates; standardise
+    strings (including the weather ``"NA"`` sentinel); correct types; remove
+    impossible values. ``steps`` also contains a raw baseline row so the audit
+    table shows the starting point, but that row is not a cleaning step.
     """
     steps: list[dict[str, Any]] = []
 
@@ -187,7 +200,9 @@ def clean_orders(df_raw: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]:
                 "step": step,
                 "action": action,
                 "rows": int(len(frame)),
-                "missing_total": int(frame.isna().sum().sum()),
+                "missing_total": int(
+                    frame[list(MISSING_COLUMNS)].isna().sum().sum()
+                ),
                 "missing_numeric": int(frame[list(NUMERIC_COLS)].isna().sum().sum()),
                 "missing_weather": int(frame["weather"].isna().sum()),
                 "duplicate_rows": int(frame.duplicated().sum()),
@@ -196,23 +211,39 @@ def clean_orders(df_raw: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]:
             }
         )
 
-    snapshot("1. raw", "loaded as-is, no coercion", df_raw)
+    raw_weather_na = int(
+        df_raw["weather"].astype(str).str.strip().str.upper().eq("NA").sum()
+    )
+    snapshot(
+        "Raw (baseline)",
+        "loaded with keep_default_na=False, na_values=['']",
+        df_raw,
+        weather_na_tokens=raw_weather_na,
+    )
     if steps[-1]["rows"] != RAW_ROWS:
         raise AssertionError(f"raw rows {steps[-1]['rows']} != {RAW_ROWS}")
     if steps[-1]["missing_numeric"] != RAW_MISSING_NUMERIC:
         raise AssertionError(
             f"raw numeric missing {steps[-1]['missing_numeric']} != {RAW_MISSING_NUMERIC}"
         )
-    if steps[-1]["missing_weather"] != RAW_MISSING_WEATHER:
+    if steps[-1]["missing_total"] != RAW_MISSING_TOTAL:
         raise AssertionError(
-            f"raw weather missing {steps[-1]['missing_weather']} != {RAW_MISSING_WEATHER}"
+            f"raw missing cells {steps[-1]['missing_total']} != {RAW_MISSING_TOTAL}"
+        )
+    if steps[-1]["missing_weather"] != 0:
+        raise AssertionError("weather NA should still be text before cleaning step 2")
+    if steps[-1]["weather_na_tokens"] != RAW_WEATHER_NA_TOKENS:
+        raise AssertionError(
+            f"raw weather NA tokens {steps[-1]['weather_na_tokens']} "
+            f"!= {RAW_WEATHER_NA_TOKENS}"
         )
     if steps[-1]["duplicate_rows"] != RAW_DUPLICATES:
         raise AssertionError(
             f"exact duplicates {steps[-1]['duplicate_rows']} != {RAW_DUPLICATES}"
         )
 
-    frame = df_raw.drop_duplicates().copy()
+    # --- cleaning step 1: exact duplicates, first occurrence kept ----------
+    frame = df_raw.drop_duplicates(keep="first").copy()
     if len(frame) != DEDUP_ROWS:
         raise AssertionError(f"deduplicated rows {len(frame)} != {DEDUP_ROWS}")
     cancel_rate_deduped = float(frame[TARGET_CANCEL].mean())
@@ -221,27 +252,58 @@ def clean_orders(df_raw: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]:
             f"deduplicated cancellation rate {cancel_rate_deduped:.5f} "
             f"!= {DEDUPE_CANCEL_RATE} +/- 1e-4"
         )
-    snapshot("2. dedupe", "dropped 400 exact duplicate rows", frame)
-
-    frame["order_ts"], ts_stats = parse_order_ts(frame["order_ts"])
-    frame["order_value_inr"], value_stats = parse_order_value(frame["order_value_inr"])
-    frame["city"], city_stats = standardise_city(frame["city"])
-    frame["weather"], weather_stats = normalise_weather(frame["weather"])
     snapshot(
-        "3. parse/normalise",
-        "2 date formats, INR text, city aliases, weather sentinel",
+        "Cleaning step 1",
+        "remove exact duplicate rows, keep first",
         frame,
-        date_formats=ts_stats,
-        value_formats=value_stats,
-        city=city_stats,
-        weather=weather_stats,
     )
     if steps[-1]["missing_total"] != DEDUP_MISSING_TOTAL:
         raise AssertionError(
-            f"post-parse missing cells {steps[-1]['missing_total']} "
+            f"deduplicated missing cells {steps[-1]['missing_total']} "
             f"!= {DEDUP_MISSING_TOTAL}"
         )
 
+    # --- cleaning step 2: standardise strings ------------------------------
+    # Strip every text column; city gets title case + aliases, weather gets the
+    # text "NA" turned into a real missing value (so the missing count rises).
+    # City is left for standardise_city, which strips it internally and can
+    # still report the full set of raw variants (including whitespace variants).
+    for column in frame.columns:
+        if column != "city" and pd.api.types.is_string_dtype(frame[column]):
+            frame[column] = frame[column].str.strip()
+    frame["city"], city_stats = standardise_city(frame["city"])
+    frame["weather"], weather_stats = normalise_weather(frame["weather"])
+    snapshot(
+        "Cleaning step 2",
+        "strip whitespace; title-case city; Bangalore -> Bengaluru; "
+        "weather NA -> missing",
+        frame,
+        city=city_stats,
+        weather=weather_stats,
+    )
+    if steps[-1]["missing_total"] != STANDARDISED_MISSING_TOTAL:
+        raise AssertionError(
+            f"post-standardisation missing cells {steps[-1]['missing_total']} "
+            f"!= {STANDARDISED_MISSING_TOTAL}"
+        )
+    if steps[-1]["missing_weather"] != weather_stats["na_tokens"]:
+        raise AssertionError("weather NA tokens were not converted to missing values")
+
+    # --- cleaning step 3: correct types ------------------------------------
+    frame["order_ts"], ts_stats = parse_order_ts(frame["order_ts"])
+    frame["order_value_inr"], value_stats = parse_order_value(frame["order_value_inr"])
+    snapshot(
+        "Cleaning step 3",
+        "parse order_ts with two explicit formats; parse order_value_inr text "
+        "to float",
+        frame,
+        date_formats=ts_stats,
+        value_formats=value_stats,
+    )
+    if steps[-1]["missing_total"] != STANDARDISED_MISSING_TOTAL:
+        raise AssertionError("type correction changed a missing-value count")
+
+    # --- cleaning step 4: impossible values --------------------------------
     items_zero = int((frame["items"] == 0).sum())
     # NaN distance comparisons are False, so only truly negative distances drop.
     negative_distance = int((frame["distance_km"] < 0).sum())
@@ -254,17 +316,15 @@ def clean_orders(df_raw: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]:
     invalid = (frame["items"] == 0) | (frame["distance_km"] < 0)
     frame = frame.loc[~invalid].reset_index(drop=True)
     snapshot(
-        "4. drop impossible",
-        "items == 0 and distance_km < 0",
+        "Cleaning step 4",
+        "drop items == 0 and distance_km < 0",
         frame,
         dropped={"items_zero": items_zero, "negative_distance": negative_distance},
     )
-    if len(frame) != CLEAN_ROWS:
-        raise AssertionError(f"clean rows {len(frame)} != {CLEAN_ROWS}")
-    if steps[-1]["missing_total"] != CLEAN_MISSING_TOTAL:
-        raise AssertionError(
-            f"clean missing cells {steps[-1]['missing_total']} != {CLEAN_MISSING_TOTAL}"
-        )
+    assert len(frame) == CLEAN_ROWS, f"clean rows {len(frame)} != {CLEAN_ROWS}"
+    assert steps[-1]["missing_total"] == CLEAN_MISSING_TOTAL, (
+        f"clean missing cells {steps[-1]['missing_total']} != {CLEAN_MISSING_TOTAL}"
+    )
 
     assert_invariants(frame)
 
@@ -284,75 +344,165 @@ def clean_orders(df_raw: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]:
 
 
 def assert_invariants(frame: pd.DataFrame) -> None:
-    """Assert the structural guarantees Parts B-E rely on."""
-    if not frame["order_id"].is_unique:
-        raise AssertionError("order_id is not unique")
-    if not set(frame[TARGET_CANCEL].unique()) <= {0, 1}:
-        raise AssertionError("cancelled must be binary")
-    if not (frame[TARGET_ETA] > 0).all():
-        raise AssertionError("non-positive delivery_time_min")
-    if not (frame["items"] >= 1).all():
-        raise AssertionError("items must be >= 1 after cleaning")
-    if not (frame["distance_km"].dropna() > 0).all():
-        raise AssertionError("non-positive distance_km")
-    if not (frame["order_value_inr"] > 0).all():
-        raise AssertionError("non-positive order_value_inr")
-    if frame["order_ts"].isna().any():
-        raise AssertionError("unparsed timestamps remain")
-    if set(frame["city"].unique()) != set(CANONICAL_CITIES):
-        raise AssertionError("city domain drifted")
-    observed_weather = set(frame["weather"].dropna().unique())
-    if not observed_weather <= set(WEATHER_DOMAIN):
-        raise AssertionError("weather domain drifted")
+    """Fail loudly if cleaning left any structural defect behind.
+
+    Plain ``assert`` statements are intentional: these checks are the Part A
+    contract, and a failure must stop the pipeline before any downstream task.
+    """
+    assert len(frame) == CLEAN_ROWS, f"clean rows {len(frame)} != {CLEAN_ROWS}"
+    assert frame["order_id"].is_unique, "order_id is not unique"
+    assert not frame.duplicated().any(), "duplicate rows remain after cleaning"
+    assert set(frame["city"].unique()) == set(CANONICAL_CITIES), (
+        f"city must be exactly {sorted(CANONICAL_CITIES)}"
+    )
+    assert (frame["items"] >= 1).all(), "items must be at least 1 after cleaning"
+    assert (frame["distance_km"].dropna() > 0).all(), (
+        "distance_km must be positive wherever present"
+    )
+    assert frame["order_ts"].notna().all(), "every order_ts must be parsed"
+    assert pd.api.types.is_datetime64_any_dtype(frame["order_ts"]), (
+        "order_ts must have a datetime dtype"
+    )
+    assert frame["order_ts"].between(ORDER_TS_START, ORDER_TS_END).all(), (
+        "order_ts must be between 2026-01-01 00:00 and 2026-04-30 23:59"
+    )
+    assert pd.api.types.is_numeric_dtype(frame["order_value_inr"]), (
+        "order_value_inr must be numeric"
+    )
+    assert frame["order_value_inr"].notna().all(), "order_value_inr must not be missing"
+    assert (frame["order_value_inr"] > 0).all(), "order_value_inr must be positive"
+    assert set(frame[TARGET_CANCEL].unique()) <= {0, 1}, "cancelled must be binary"
+    assert (frame[TARGET_ETA] > 0).all(), "delivery_time_min must be positive"
+    assert set(frame["weather"].dropna().unique()) <= set(WEATHER_DOMAIN), (
+        "weather domain drifted"
+    )
+
+
+def audit_data_quality(df_raw: pd.DataFrame) -> dict[str, Any]:
+    """Count the four data-quality dimensions on the deduplicated raw data.
+
+    This is an audit only: the frame is not modified. Counts are unique rows
+    among the 12,000 deduplicated orders, so overlapping defects are not
+    double-counted in the affected-row totals.
+    """
+    deduped = df_raw.drop_duplicates(keep="first")
+
+    weather_na = deduped["weather"].astype(str).str.strip().str.upper().eq("NA")
+    missing_any = deduped[list(MISSING_COLUMNS)].isna().any(axis=1)
+    missing_cells = int(deduped[list(MISSING_COLUMNS)].isna().sum().sum())
+
+    iso = pd.to_datetime(deduped["order_ts"], format="%Y-%m-%d %H:%M", errors="coerce")
+    dmy = pd.to_datetime(deduped["order_ts"], format="%d/%m/%Y %H:%M", errors="coerce")
+    text_value = deduped["order_value_inr"].astype(str).str.strip().str.upper().str.startswith("INR")
+    canonical_city, _ = standardise_city(deduped["city"])
+    dirty_city = deduped["city"].astype(str).str.strip() != canonical_city
+
+    timestamps, _ = parse_order_ts(deduped["order_ts"])
+    outside_window = (timestamps < ORDER_TS_START) | (timestamps > ORDER_TS_END)
+    future = timestamps > pd.Timestamp.now()
+
+    accuracy = (deduped["items"] == 0) | (deduped["distance_km"] < 0)
+    completeness = missing_any | weather_na
+    consistency = dmy.notna() | text_value | dirty_city
+    timeliness = outside_window | future
+
+    return {
+        "audited_rows": int(len(deduped)),
+        "accuracy": {
+            "rows": int(accuracy.sum()),
+            "items_zero": int((deduped["items"] == 0).sum()),
+            "negative_distance": int((deduped["distance_km"] < 0).sum()),
+        },
+        "completeness": {
+            "rows": int(completeness.sum()),
+            "missing_cells": missing_cells,
+            "text_na_rows": int(weather_na.sum()),
+            "missing_rows": int(missing_any.sum()),
+        },
+        "consistency": {
+            "rows": int(consistency.sum()),
+            "dmy_dates": int(dmy.notna().sum()),
+            "iso_dates": int(iso.notna().sum()),
+            "text_values": int(text_value.sum()),
+            "dirty_city": int(dirty_city.sum()),
+        },
+        "timeliness": {
+            "rows": int(timeliness.sum()),
+            "outside_window": int(outside_window.sum()),
+            "future": int(future.sum()),
+        },
+    }
 
 
 def split_orders(
     frame: pd.DataFrame, test_size: float = 0.2, seed: int = 42
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Plain 80/20 random split, seed 42 -> 9,568 train / 2,392 test rows.
+    """Stratified 80/20 split on ``cancelled``, seed 42.
 
-    Deliberately *not* stratified: the brief fixes these exact sizes and this
-    single split is the one every later part must reuse.
+    The stratification preserves the cancellation rate in both splits. This is
+    the only train/test split used by Parts B-E; all statistics are learned
+    from the training frame after this boundary.
     """
-    train, test = train_test_split(frame, test_size=test_size, random_state=seed)
+    train, test = train_test_split(
+        frame,
+        test_size=test_size,
+        random_state=seed,
+        stratify=frame[TARGET_CANCEL],
+    )
     train = train.reset_index(drop=True)
     test = test.reset_index(drop=True)
-    if len(train) != TRAIN_ROWS or len(test) != TEST_ROWS:
-        raise AssertionError(f"unexpected split sizes: {len(train)}/{len(test)}")
-    if set(train["order_id"]) & set(test["order_id"]):
-        raise AssertionError("train/test order_id overlap")
-    if set(train["order_id"]) | set(test["order_id"]) != set(frame["order_id"]):
-        raise AssertionError("split does not cover every cleaned order")
+    assert len(train) == TRAIN_ROWS and len(test) == TEST_ROWS, (
+        f"unexpected split sizes: {len(train)}/{len(test)}"
+    )
+    assert not set(train["order_id"]) & set(test["order_id"]), "train/test overlap"
+    assert set(train["order_id"]) | set(test["order_id"]) == set(frame["order_id"]), (
+        "split does not cover every cleaned order"
+    )
     return train, test
 
 
 def flag_outliers(
-    frame: pd.DataFrame,
-    columns: tuple[str, ...] | list[str] = (*NUMERIC_COLS, TARGET_ETA, "order_value_inr"),
+    train: pd.DataFrame,
+    test: pd.DataFrame,
+    value_col: str = "order_value_inr",
     k: float = 1.5,
-) -> tuple[pd.Series, dict[str, dict[str, float]]]:
-    """IQR fences per column. Report-only: Part A drops no outlier rows.
+) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
+    """Add ``is_value_outlier`` using training-only IQR fences.
 
-    Returns a boolean mask (True = outside the fence on at least one column)
-    and the per-column fence statistics.
+    A row is flagged as 1 when ``value_col`` lies strictly outside
+    ``Q1 - k*IQR`` and ``Q3 + k*IQR``; the fences are learned on ``train`` and
+    applied unchanged to both frames. Flagged rows are retained, never removed
+    or capped. Returns copies plus the fence statistics and per-split counts.
     """
-    mask = pd.Series(False, index=frame.index)
-    info: dict[str, dict[str, float]] = {}
-    for column in columns:
-        series = frame[column].dropna()
-        q1, q3 = float(series.quantile(0.25)), float(series.quantile(0.75))
-        iqr = q3 - q1
-        lower, upper = q1 - k * iqr, q3 + k * iqr
-        outside = (frame[column] < lower) | (frame[column] > upper)
-        mask |= outside.fillna(False)
-        info[column] = {
-            "q1": q1,
-            "q3": q3,
-            "lower": lower,
-            "upper": upper,
-            "n_outside": int(outside.sum()),
-        }
-    return mask, info
+    series = train[value_col].dropna()
+    q1 = float(series.quantile(0.25))
+    q3 = float(series.quantile(0.75))
+    iqr = q3 - q1
+    lower = q1 - k * iqr
+    upper = q3 + k * iqr
+
+    def add_flag(frame: pd.DataFrame) -> pd.DataFrame:
+        flagged = frame.copy()
+        outside = (flagged[value_col] < lower) | (flagged[value_col] > upper)
+        flagged[OUTLIER_COLUMN] = outside.fillna(False).astype(int)
+        return flagged
+
+    train_flagged = add_flag(train)
+    test_flagged = add_flag(test)
+    stats = {
+        "column": value_col,
+        "k": k,
+        "q1": q1,
+        "q3": q3,
+        "iqr": iqr,
+        "lower": lower,
+        "upper": upper,
+        "train_flagged": int(train_flagged[OUTLIER_COLUMN].sum()),
+        "test_flagged": int(test_flagged[OUTLIER_COLUMN].sum()),
+        "train_rows": int(len(train_flagged)),
+        "test_rows": int(len(test_flagged)),
+    }
+    return train_flagged, test_flagged, stats
 
 
 def impute_train_test(
@@ -383,16 +533,25 @@ def impute_train_test(
             frame[f"{weather_col}_was_missing"] = frame[weather_col].isna()
             frame[weather_col] = frame[weather_col].fillna(mode)
 
-    if int(train_imp.isna().sum().sum()) or int(test_imp.isna().sum().sum()):
-        raise AssertionError("imputation left missing cells behind")
+    assert int(train_imp.isna().sum().sum()) == 0, (
+        "imputation left missing values in train"
+    )
+    assert int(test_imp.isna().sum().sum()) == 0, (
+        "imputation left missing values in test"
+    )
 
     for column in numeric_cols:
         observed = test[column].notna()
-        if not np.allclose(
+        assert np.allclose(
             test_imp.loc[observed, column].to_numpy(dtype=float),
             test.loc[observed, column].to_numpy(dtype=float),
-        ):
-            raise AssertionError(f"imputation altered observed test values in {column}")
+        ), f"imputation altered observed test values in {column}"
+
+    # Task 4 artefacts: complete but still unmerged. The reference joins happen
+    # afterwards in task 5 so these files stay at order grain.
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    train_imp.to_csv(DATA_DIR / "train_imputed.csv", index=False)
+    test_imp.to_csv(DATA_DIR / "test_imputed.csv", index=False)
     return train_imp, test_imp, fill
 
 
@@ -403,13 +562,13 @@ def merge_reference(
 ) -> pd.DataFrame:
     """Left-join restaurant and customer attributes without changing row count.
 
-    ``orders.city`` is authoritative; the customer ``city`` column is kept as
-    ``city_customer`` for the audit check, verified equal, then dropped. The two
-    merge-indicator columns are likewise verified then dropped, so callers see only
-    real attributes.
+    ``orders.city`` is authoritative, so ``customers.city`` is dropped before
+    the second merge; this avoids a renamed duplicate city column. The two
+    indicator columns use distinct names and are asserted to be ``both`` for
+    every row before being dropped from the returned frame.
     """
     restaurants = pd.read_csv(restaurants_path)
-    customers = pd.read_csv(customers_path)
+    customers = pd.read_csv(customers_path).drop(columns=["city"])
     before_missing = int(frame.isna().sum().sum())
 
     merged = frame.merge(
@@ -424,24 +583,21 @@ def merge_reference(
         on="customer_id",
         how="left",
         validate="many_to_one",
-        suffixes=("", "_customer"),
         indicator="_merge_customer",
     )
 
-    if len(merged) != len(frame):
-        raise AssertionError("reference join changed the row count")
-    if not (merged["_merge_restaurant"] == "both").all():
-        raise AssertionError("unmatched restaurant_id after join")
-    if not (merged["_merge_customer"] == "both").all():
-        raise AssertionError("unmatched customer_id after join")
-    if int(merged.isna().sum().sum()) != before_missing:
-        raise AssertionError("reference join introduced missing cells")
-    if "city_customer" not in merged.columns:
-        raise AssertionError("expected city_customer guard column")
-    if not (
-        merged["city"].str.title() == merged["city_customer"].str.strip().str.title()
-    ).all():
-        raise AssertionError("orders.city disagrees with customers.city")
-    return merged.drop(
-        columns=["city_customer", "_merge_restaurant", "_merge_customer"]
+    assert len(merged) == len(frame), "reference join changed the row count"
+    assert (merged["_merge_restaurant"] == "both").all(), (
+        "unmatched restaurant_id after join"
     )
+    assert (merged["_merge_customer"] == "both").all(), (
+        "unmatched customer_id after join"
+    )
+    assert int(merged.isna().sum().sum()) == before_missing, (
+        "reference join introduced missing cells"
+    )
+    assert "city" in merged.columns, "orders.city disappeared during the merge"
+    assert not any(column.startswith("city_") for column in merged.columns), (
+        "duplicate city column was created by the merge"
+    )
+    return merged.drop(columns=["_merge_restaurant", "_merge_customer"])
