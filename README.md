@@ -8,7 +8,7 @@ assistant, built on a deliberately dirty synthetic food-delivery dataset.
 | Part | Scope | State |
 |---|---|---|
 | A | Data audit, cleaning, splits | complete - `reports/partA_data_audit.md` |
-| B | ETA regression, cancellation classifier, PyTorch challenger | pending |
+| B | ETA regression, cancellation classifier, PyTorch challenger | stages 1-2 complete - `reports/partB_eta_model.md`, `reports/partB_cancel_risk.md` |
 | C | Customer segmentation, anomaly detection, recommendations | pending |
 | D | Support assistant: triage, retrieval, guardrails | pending |
 | E | Serving, monitoring, fairness, Docker | pending |
@@ -36,6 +36,26 @@ PYTHONPATH=. python scripts/partA_clean_and_audit.py
 
 Outputs: `data/train.csv`, `data/test.csv`, `data/train_imputed.csv`,
 `data/test_imputed.csv`, `reports/partA_data_audit.md`.
+
+## Reproduce Part B Stage 1
+
+```bash
+# fits, validates, logs 28 runs, saves the pipeline and writes the report
+PYTHONPATH=. python scripts/partB_eta_model.py
+```
+
+Outputs: `reports/partB_eta_model.md`, `experiments/experiment_log.csv`,
+`models/eta_pipeline.joblib`. Takes a few minutes (random-forest CV).
+
+## Reproduce Part B Stage 2
+
+```bash
+# five approaches, cost-based threshold, SHAP and the report
+PYTHONPATH=. python scripts/partB_cancel_risk.py
+```
+
+Outputs: `reports/partB_cancel_risk.md`, `models/cancel_pipeline.joblib`,
+`models/cancel_threshold.json`.
 
 ## Layout
 
