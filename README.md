@@ -8,7 +8,7 @@ assistant, built on a deliberately dirty synthetic food-delivery dataset.
 | Part | Scope | State |
 |---|---|---|
 | A | Data audit, cleaning, splits | complete - `reports/partA_data_audit.md` |
-| B | ETA regression, cancellation classifier, PyTorch challenger | stages 1-2 complete - `reports/partB_eta_model.md`, `reports/partB_cancel_risk.md` |
+| B | ETA regression, cancellation classifier, PyTorch challenger | stages 1-3 complete - `reports/partB_eta_model.md`, `reports/partB_cancel_risk.md`, `reports/partB_neural_challenger.md` |
 | C | Customer segmentation, anomaly detection, recommendations | pending |
 | D | Support assistant: triage, retrieval, guardrails | pending |
 | E | Serving, monitoring, fairness, Docker | pending |
@@ -56,6 +56,15 @@ PYTHONPATH=. python scripts/partB_cancel_risk.py
 
 Outputs: `reports/partB_cancel_risk.md`, `models/cancel_pipeline.joblib`,
 `models/cancel_threshold.json`.
+
+## Reproduce Part B Stage 3
+
+```bash
+# needs the Stage 2 artefacts; trains the MLP in under a minute on CPU
+PYTHONPATH=. python scripts/partB_neural_challenger.py
+```
+
+Outputs: `reports/partB_neural_challenger.md`, `models/cancel_mlp.pt`.
 
 ## Layout
 
