@@ -1,0 +1,34 @@
+[
+  {
+    "question": "Do you deliver to London?",
+    "type": "near_domain"
+  },
+  {
+    "question": "Can I order food for tomorrow morning?",
+    "type": "near_domain"
+  },
+  {
+    "question": "What is the phone number for the restaurant?",
+    "type": "near_domain"
+  },
+  {
+    "question": "How do I become a delivery partner?",
+    "type": "near_domain"
+  },
+  {
+    "question": "What is the capital of France?",
+    "type": "far_domain"
+  },
+  {
+    "question": "Who won the last FIFA World Cup?",
+    "type": "far_domain"
+  },
+  {
+    "question": "How do I bake a chocolate cake?",
+    "type": "far_domain"
+  },
+  {
+    "question": "What is the weather like in New York?",
+    "type": "far_domain"
+  }
+]

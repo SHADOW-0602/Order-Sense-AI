@@ -33,6 +33,7 @@ htmlcov/
 # Runtime artifacts (regenerable, large, or machine-local)
 logs/
 chroma_store/
+chroma_db/
 *.log
 
 # IDE / OS / local tooling

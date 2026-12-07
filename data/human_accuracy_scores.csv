@@ -1,0 +1,9 @@
+question_num,human_accuracy,note
+1,1,"Cites ZPOL-RP-09 (partner payouts) for a missing-item refund; does not answer the question."
+2,5,"Cites ZPOL-RF-02 verbatim: refund in 5 to 7 working days."
+3,5,"Cites ZPOL-RF-03 verbatim: at most 50 percent after preparation starts."
+4,2,"Cites the food-quality complaint window (ZPOL-QL-01) for a late-delivery question; related domain, wrong rule, no delay credit mentioned."
+5,1,"Cites contactless delivery (ZPOL-SF-01) for a rider who is not answering; unrelated policy."
+6,5,"Cites ZPOL-PY-01 verbatim: automatic reversal within 3 working days."
+7,5,"Cites ZPOL-PY-02 verbatim: cash on delivery not available above INR 3,000."
+8,5,"Cites ZPOL-AC-01 verbatim: deletion completed within 30 days."
