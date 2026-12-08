@@ -28,6 +28,7 @@ from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))  # Ensure src/ is importable for joblib
 DATA_DIR = PROJECT_ROOT / "data"
 MODELS_DIR = PROJECT_ROOT / "models"
 REPORTS_DIR = PROJECT_ROOT / "reports"
@@ -229,7 +230,7 @@ def main() -> int:
             optimiser.step()
             running_loss += loss.item() * features.size(0)
 
-        train_loss = running_loss / len(train_loader.dataset)
+        train_loss = running_loss / len(X_tr)
         val_probs = predict_proba(model, X_val, device)
         val_pr_auc = float(average_precision_score(y_val, val_probs))
         current_lr = optimiser.param_groups[0]["lr"]
@@ -515,6 +516,8 @@ def _recommendation(mlp: dict, stage2: dict) -> str:
 
 
 if __name__ == "__main__":
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    reconfigure_stdout = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure_stdout):
+        reconfigure_stdout(encoding="utf-8", errors="replace")
     warnings.filterwarnings("ignore", category=UserWarning)
     raise SystemExit(main())

@@ -8,9 +8,9 @@ assistant, built on a deliberately dirty synthetic food-delivery dataset.
 | Part | Scope | State |
 |---|---|---|
 | A | Data audit, cleaning, splits | complete - `reports/partA_data_audit.md` |
-| B | ETA regression, cancellation classifier, PyTorch challenger | stages 1-3 complete - `reports/partB_eta_model.md`, `reports/partB_cancel_risk.md`, `reports/partB_neural_challenger.md` |
-| C | Customer segmentation, anomaly detection, recommendations | complete - `reports/partC_customer_intelligence.md` |
-| D | Support assistant: triage, retrieval, guardrails | complete - `reports/partD_triage.md`, `reports/partD_index.md`, `reports/partD_retrieval_eval.md`, `reports/partD_rag_guardrail.md`, `reports/partD_guardrails.md`, `reports/partD_evaluation.md` |
+| B | ETA regression, cancellation classifier, PyTorch challenger | pending |
+| C | Customer segmentation, anomaly detection, recommendations | pending |
+| D | Support assistant: triage, retrieval, guardrails | pending |
 | E | Serving, monitoring, fairness, Docker | pending |
 
 ## Data provenance
@@ -37,87 +37,6 @@ PYTHONPATH=. python scripts/partA_clean_and_audit.py
 Outputs: `data/train.csv`, `data/test.csv`, `data/train_imputed.csv`,
 `data/test_imputed.csv`, `reports/partA_data_audit.md`.
 
-## Reproduce Part B Stage 1
-
-```bash
-# fits, validates, logs 28 runs, saves the pipeline and writes the report
-PYTHONPATH=. python scripts/partB_eta_model.py
-```
-
-Outputs: `reports/partB_eta_model.md`, `experiments/experiment_log.csv`,
-`models/eta_pipeline.joblib`. Takes a few minutes (random-forest CV).
-
-## Reproduce Part B Stage 2
-
-```bash
-# five approaches, cost-based threshold, SHAP and the report
-PYTHONPATH=. python scripts/partB_cancel_risk.py
-```
-
-Outputs: `reports/partB_cancel_risk.md`, `models/cancel_pipeline.joblib`,
-`models/cancel_threshold.json`.
-
-## Reproduce Part B Stage 3
-
-```bash
-# needs the Stage 2 artefacts; trains the MLP in under a minute on CPU
-PYTHONPATH=. python scripts/partB_neural_challenger.py
-```
-
-Outputs: `reports/partB_neural_challenger.md`, `models/cancel_mlp.pt`.
-
-## Reproduce Part C
-
-```bash
-# K-Means (K = 2..7) with WCSS + Dunn, segment profiles and PCA, three anomaly
-# rules with an isolation-forest sweep, and item-based CF with top-5 lists
-PYTHONPATH=. python scripts/partC_customer_intelligence.py
-```
-
-Outputs: `reports/partC_customer_intelligence.md`. Runs in well under a minute and
-ends with a 30-check verifier over the report's acceptance criteria; the process
-exits non-zero if any check fails.
-
-## Reproduce Part D
-
-```bash
-# 1. triage: zero-shot vs few-shot, disjointness and 100-ticket sample asserted
-PYTHONPATH=. python scripts/partD_triage.py
-
-# 2. rebuild chroma_db/ from help_center.json (cosine, 384-d, unit length)
-PYTHONPATH=. python scripts/partD_build_index.py
-
-# 3. dense / BM25 / hybrid (RRF k=60) / cross-encoder over the 16 golden questions
-PYTHONPATH=. python scripts/partD_retrieval_eval.py
-
-# 4. similarity-threshold sweep, chosen threshold and the exact refusal string
-PYTHONPATH=. python scripts/partD_rag_guardrail.py
-
-# 5. two-level input screen (20 prompts), harmful content, output masking
-PYTHONPATH=. python scripts/partD_guardrails.py
-
-# 6. rubric judge over the 16 answers plus the 8-answer human comparison
-PYTHONPATH=. python scripts/partD_evaluation.py
-
-# every acceptance criterion, read back from the files on disk
-PYTHONPATH=. python scripts/partD_verify.py
-```
-
-Outputs: the six `reports/partD_*.md` files, `chroma_db/`, and
-`data/partD_retrieval_results.json` / `data/partD_answers.json`. Step 1 needs no
-GPU; steps 2-6 run in well under a minute on CPU. `partD_verify.py` exits non-zero
-if any criterion fails.
-
-**Decoder note.** The brief allows a local model, but the only instruction model
-cached on this machine (`Phi-3-mini-4k-instruct`) has an incomplete snapshot and the
-disk has 2.0 GB free, short of the 4.9 GB shard still missing. The prompts are
-therefore executed by a deterministic decoder built on the local
-`sentence-transformers/all-MiniLM-L6-v2` embeddings: for triage the prompt's own
-category names and example tickets become the class prototypes, and the answers in
-tasks 4 and 6 are extractive policy citations. Absolute LLM-level scores are
-correspondingly out of reach; the prompt-versus-prompt delta, the retrieval ranks,
-the guardrail decisions and the judge comparisons are all measured directly.
-
 ## Layout
 
 ```
@@ -134,7 +53,7 @@ mlops/           pipeline gates, monitoring, drift (Part E)
 tests/           API and parity checks (Part E)
 docs/            decisions, model cards, verification log (Parts D-E)
 logs/            runtime logs (gitignored)
-chroma_db/       vector index, rebuilt by scripts/partD_build_index.py (gitignored)
+chroma_store/    vector index (gitignored)
 ```
 
 ## Key conventions

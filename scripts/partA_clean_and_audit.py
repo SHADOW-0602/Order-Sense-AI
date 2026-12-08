@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -190,13 +190,13 @@ def exploratory_analysis(frame: pd.DataFrame) -> dict[str, Any]:
     skew_rows = [
         {
             "column": TARGET_ETA,
-            "raw": float(eta.skew()),
-            "log": float(np.log1p(eta).skew()),
+            "raw": float(cast(float, eta.skew())),
+            "log": float(cast(float, pd.Series(np.log1p(eta)).skew())),
         },
         {
             "column": "order_value_inr",
-            "raw": float(value.skew()),
-            "log": float(np.log1p(value).skew()),
+            "raw": float(cast(float, value.skew())),
+            "log": float(cast(float, pd.Series(np.log1p(value)).skew())),
         },
     ]
 
@@ -276,7 +276,7 @@ def hypothesis_tests(train: pd.DataFrame) -> dict[str, Any]:
         )
         rank_biserial = (
             2
-            * float(weather_result.statistic)
+            * float(weather_result[0])
             / (rain_sample.size * clear_sample.size)
             - 1
         )
@@ -345,14 +345,14 @@ def hypothesis_tests(train: pd.DataFrame) -> dict[str, Any]:
             "clear_normal": clear_normal,
             "rain_normal": rain_normal,
             "both_normal": both_normal,
-            "skew": float(train[TARGET_ETA].skew()),
-            "kurtosis": float(train[TARGET_ETA].kurt()),
+            "skew": cast(float, train[TARGET_ETA].skew()),
+            "kurtosis": cast(float, train[TARGET_ETA].kurt()),
         },
         "eta_weather": {
             "test": weather_test,
             "statistic_name": weather_stat_name,
-            "statistic": float(weather_result.statistic),
-            "p": float(weather_result.pvalue),
+            "statistic": float(weather_result[0]),
+            "p": float(weather_result[1]),
             "n_clear": int(clear_sample.size),
             "n_rain": int(rain_sample.size),
             "n_clear_full": int(clear_all.size),
@@ -368,8 +368,8 @@ def hypothesis_tests(train: pd.DataFrame) -> dict[str, Any]:
         "eta_city": {
             "test": city_test,
             "statistic_name": city_stat_name,
-            "statistic": float(city_result.statistic),
-            "p": float(city_result.pvalue),
+            "statistic": float(city_result[0]),
+            "p": float(city_result[1]),
             "effect_name": city_effect_name,
             "effect": float(city_effect),
             "group_stats": [

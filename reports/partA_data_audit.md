@@ -300,7 +300,7 @@ A significant chi-square shows association, not causation: payment choice and ca
 | `delivery_time_min` | float64 | realised delivery time in minutes | 0 | ETA target |
 | `cancelled` | int64 | order cancelled (0/1) | 0 | cancellation target |
 | `refund_issued` | int64 | post-outcome refund flag (r = 0.92 with cancelled) | 0 | LEAK - audit only |
-| `is_value_outlier` | int64 | order_value_inr outside training-set 1.5 x IQR fences | 0 | binary audit/feature flag |
+| `is_value_outlier` | int32 | order_value_inr outside training-set 1.5 x IQR fences | 0 | binary audit/feature flag |
 | `cuisine` | object | restaurant cuisine | 0 | categorical feature |
 | `rating` | float64 | restaurant rating | 0 | numeric feature |
 | `avg_prep_min` | float64 | restaurant average prep time | 0 | numeric feature |
