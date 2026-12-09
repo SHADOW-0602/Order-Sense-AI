@@ -1,0 +1,92 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+.hypothesis/
+.pytest_cache/
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project specific - not needed in container
+chroma_db/
+logs/
+*.log
+*.jsonl
+*.pid
+*.sock
+*.sqlite3
+models/*.joblib
+models/*.pt
+models/*.pkl
+data/*.csv
+data/*.json
+!data/generate_data.py
+!data/help_center.json
+!data/golden_set.json
+!data/anomaly_truth.json
+!data/oos_questions.json
+experiments/
+models/eta_pipeline.joblib
+models/cancel_pipeline.joblib
+models/cancel_threshold.json
+models/cancel_mlp.pt
+logs/predictions.jsonl
+reports/*.md
+.freebuff/
+chroma_store/
+__pycache__/
+.venv/
+.env
+.git/
+.gitignore
+.dockerignore
+Dockerfile
+README.md
+LICENSE

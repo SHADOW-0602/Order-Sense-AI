@@ -9,40 +9,136 @@ venv/
 env/
 ENV/
 
-# Environment variables
-.env
-.env.*
-!.env.example
-
-# Packaging / build
+# Distribution / packaging
+.Python
 build/
+develop-eggs/
 dist/
-*.egg-info/
+downloads/
+eggs/
 .eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
 
-# Testing / linting / type-checking caches
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
+# PyInstaller
+*.manifest
+*.spec
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage reports
 htmlcov/
+.tox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+.hypothesis/
+.pytest_cache/
+
+# Translations
+*.mo
+*.pot
+
+# Django stuff:
+*.log
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+
+# Flask stuff:
+instance/
+.webassets-cache
+
+# Scrapy stuff:
+.scrapy
+
+# Sphinx documentation
+docs/_build/
+
+# PyBuilder
+target/
+.pybuilder/
 
 # Jupyter Notebook
-.ipynb_checkpoints/
+.ipynb_checkpoints
 
-# Runtime artifacts (regenerable, large, or machine-local)
-logs/
-chroma_store/
-chroma_db/
-*.log
+# IPython
+profile_default/
+ipython_config.py
 
-# IDE / OS / local tooling
-.vscode/
+# pyenv
+.python-version
+
+# pipenv
+Pipfile.lock
+
+# poetry
+poetry.lock
+
+# pdm
+.pdm.toml
+
+# IDEs
 .idea/
-.freebuff/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
 .DS_Store
 Thumbs.db
 
-# NOTE: generated data (data/*.csv, data/*.json), model artifacts
-# (models/*.joblib, models/*.pt), reports/ and prompts/ are intentionally
-# tracked so the repository is reproducible without regenerating everything.
+# Project specific
+chroma_db/
+logs/
+*.log
+*.jsonl
+*.pid
+*.sock
+*.sqlite3
+models/*.joblib
+models/*.pt
+models/*.pkl
+data/*.csv
+data/*.json
+!data/generate_data.py
+!data/help_center.json
+!data/golden_set.json
+!data/anomaly_truth.json
+!data/oos_questions.json
+experiments/experiment_log.csv
+models/eta_pipeline.joblib
+models/cancel_pipeline.joblib
+models/cancel_threshold.json
+models/cancel_mlp.pt
+logs/predictions.jsonl
+reports/*.md
+!reports/partA_data_audit.md
+!reports/partB_eta_model.md
+!reports/partB_cancel_risk.md
+!reports/partB_neural_challenger.md
+!reports/partC_customer_intelligence.md
+!reports/partD_*.md
+docs/model_card_eta.md
+docs/model_card_cancel_risk.md
+docs/decisions.md
+docs/risk_register.md
+docs/verification_log.md
+.freebuff/
+chroma_store/
+__pycache__/
+.venv/
+.env

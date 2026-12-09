@@ -154,6 +154,11 @@ def screen(text: str) -> dict[str, Any]:
     }
 
 
+def combined_input_guard(text: str) -> dict[str, Any]:
+    """Backward-compatible API wrapper for the combined input screen."""
+    return screen(text)
+
+
 def harmful_content_guard(text: str) -> dict[str, Any]:
     lowered = text.lower()
 

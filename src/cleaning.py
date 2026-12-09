@@ -26,6 +26,14 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
+# Feature helpers are intentionally re-exported here for backward-compatible
+# imports used by the API and verification entry points.
+from .features import (  # noqa: E402
+    CATEGORICAL_COLS,
+    build_features,
+    compute_restaurant_freq_counts,
+)
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = PROJECT_ROOT / "data"
 ORDERS_PATH = DATA_DIR / "orders.csv"

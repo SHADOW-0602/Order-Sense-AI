@@ -8,10 +8,10 @@ assistant, built on a deliberately dirty synthetic food-delivery dataset.
 | Part | Scope | State |
 |---|---|---|
 | A | Data audit, cleaning, splits | complete - `reports/partA_data_audit.md` |
-| B | ETA regression, cancellation classifier, PyTorch challenger | pending |
-| C | Customer segmentation, anomaly detection, recommendations | pending |
-| D | Support assistant: triage, retrieval, guardrails | pending |
-| E | Serving, monitoring, fairness, Docker | pending |
+| B | ETA regression, cancellation classifier, PyTorch challenger | complete - `reports/partB_eta_model.md`, `reports/partB_cancel_risk.md`, `reports/partB_neural_challenger.md` |
+| C | Customer segmentation, anomaly detection, recommendations | complete - `reports/partC_customer_intelligence.md` |
+| D | Support assistant: triage, retrieval, guardrails, evaluation | complete - `reports/partD_triage.md`, `reports/partD_index.md`, `reports/partD_retrieval_eval.md`, `reports/partD_rag_guardrail.md`, `reports/partD_guardrails.md`, `reports/partD_evaluation.md` |
+| E | Serving, monitoring, drift, fairness, privacy, Docker | complete - `docs/verification_log.md`, `docs/model_card_eta.md`, `docs/model_card_cancel_risk.md`, `docs/decisions.md`, `docs/human_oversight.md`, `docs/risk_register.md` |
 
 ## Data provenance
 
@@ -24,18 +24,29 @@ missing cells with train medians / the train weather mode.
 
 Re-running `python data/generate_data.py` reproduces all eight files byte-for-byte (SHA-256 verified in `reports/partA_data_audit.md`).
 
-## Reproduce Part A
+## Reproduce Parts A–E
 
 ```bash
-# optional: regenerate the raw data (see the provenance note above)
+# Part A: generate raw data, clean, audit, split and write the report
 python data/generate_data.py
-
-# clean, audit, split and write the report (assertions are the test)
 PYTHONPATH=. python scripts/partA_clean_and_audit.py
-```
 
-Outputs: `data/train.csv`, `data/test.csv`, `data/train_imputed.csv`,
-`data/test_imputed.csv`, `reports/partA_data_audit.md`.
+# Part B: ETA regression, cancellation-risk classifier, neural challenger
+PYTHONPATH=. python scripts/partB_eta_model.py
+PYTHONPATH=. python scripts/partB_cancel_risk.py
+PYTHONPATH=. python scripts/partB_neural_challenger.py
+
+# Part C: customer segmentation, anomaly detection, collaborative filtering
+PYTHONPATH=. python scripts/partC_customer_intelligence.py
+
+# Part D: index, triage, retrieval eval, RAG guardrail, guardrails, evaluation
+PYTHONPATH=. python scripts/partD_build_index.py
+PYTHONPATH=. python scripts/partD_verify.py
+
+# Part E: API, MLOps gates, drift, fairness, privacy, verification
+PYTHONPATH=. python mlops/pipeline_gates.py --mode all
+PYTHONPATH=. python scripts/partE_verify.py
+```
 
 ## Layout
 
