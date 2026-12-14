@@ -39,7 +39,7 @@ from guardrails.output_guard import guard_output
 
 MODELS_DIR = PROJECT_ROOT / "models"
 DATA_DIR = PROJECT_ROOT / "data"
-CHROMA_DIR = PROJECT_ROOT / "chroma_db"
+CHROMA_DIR = PROJECT_ROOT / "chroma_store"
 
 # Global state for models and data
 models = {}

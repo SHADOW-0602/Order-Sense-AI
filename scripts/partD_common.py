@@ -12,7 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = PROJECT_ROOT / "data"
 PROMPTS_DIR = PROJECT_ROOT / "prompts"
 REPORTS_DIR = PROJECT_ROOT / "reports"
-CHROMA_DIR = PROJECT_ROOT / "chroma_db"
+CHROMA_DIR = PROJECT_ROOT / "chroma_store"
 
 EMBED_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 

@@ -4,10 +4,10 @@
 # ========================================================================
 # Build stage: install dependencies and build wheels
 # ========================================================================
-FROM python:3.11-slim AS builder
+FROM python:3.11-slim-bookworm AS builder
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Install system dependencies and latest security updates
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     gcc \
     g++ \
     libgomp1 \
@@ -62,7 +62,7 @@ COPY mlops/ ./mlops/
 COPY app/ ./app/
 
 # Create necessary directories
-RUN mkdir -p models logs chroma_db reports docs
+RUN mkdir -p models logs chroma_store reports docs
 
 # Copy trained models (they're small, < 25 MB each)
 COPY models/eta_pipeline.joblib ./models/
@@ -70,7 +70,7 @@ COPY models/cancel_pipeline.joblib ./models/
 COPY models/cancel_threshold.json ./models/
 COPY models/cancel_mlp.pt ./models/
 
-# Rebuild ChromaDB index (since chroma_db/ is gitignored)
+# Rebuild ChromaDB index (since chroma_store/ is gitignored)
 # This runs at build time so the index is available at runtime
 RUN PYTHONPATH=. python scripts/partD_build_index.py
 
